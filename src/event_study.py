@@ -13,9 +13,12 @@ from __future__ import annotations
 import math
 from typing import Any
 
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+
+matplotlib.use("Agg")
 
 
 def compute_ols_market_model(
@@ -200,6 +203,14 @@ def analyze_single_event(
         ev_df.loc[ev_df["tau"].between(0, 5), "bank_nifty_ar"].sum()
     )
 
+    # CAR[-5, +5] (full event window)
+    car_m5_p5_nifty = float(
+        ev_df.loc[ev_df["tau"].between(-5, 5), "nifty_ar"].sum()
+    )
+    car_m5_p5_bn = float(
+        ev_df.loc[ev_df["tau"].between(-5, 5), "bank_nifty_ar"].sum()
+    )
+
     day0_row = ev_df[ev_df["tau"] == 0].iloc[0]
 
     return {
@@ -214,9 +225,11 @@ def analyze_single_event(
         "nifty_day0_ar_pct": float(day0_row["nifty_ar"]) * 100.0,
         "nifty_car_minus1_plus1_pct": car_m1_p1_nifty * 100.0,
         "nifty_car_0_plus5_pct": car_0_p5_nifty * 100.0,
+        "nifty_car_minus5_plus5_pct": car_m5_p5_nifty * 100.0,
         "bank_nifty_day0_ar_pct": float(day0_row["bank_nifty_ar"]) * 100.0,
         "bank_nifty_car_minus1_plus1_pct": car_m1_p1_bn * 100.0,
         "bank_nifty_car_0_plus5_pct": car_0_p5_bn * 100.0,
+        "bank_nifty_car_minus5_plus5_pct": car_m5_p5_bn * 100.0,
         "vix_day0_change": float(day0_row["vix_level_change"]),
         "usdinr_day0_change": float(day0_row["usdinr_level_change"]),
         "notes": notes,
@@ -283,6 +296,83 @@ def student_t_pvalue(t_stat: float, df_freedom: int) -> float:
         return max(0.0, min(1.0, 1.0 - (2.0 / math.pi) * total))
 
 
+def exact_sign_test(values: np.ndarray | list[float]) -> dict[str, float | int]:
+    """Perform exact two-sided non-parametric binomial sign test for H0: median = 0.
+
+    Excludes exact zero observations (ties with 0). Suitable for small samples (e.g. n = 9)
+    where parametric normality assumptions have low statistical power.
+
+    Parameters
+    ----------
+    values : np.ndarray | list[float]
+        Cross-sectional sample observations.
+
+    Returns
+    -------
+    dict[str, float | int]
+        Dictionary with 'pos_count', 'neg_count', 'n_nonzero', and two-sided 'p_value'.
+    """
+    arr = np.asarray(values, dtype=float)
+    arr = arr[~np.isnan(arr)]
+    nonzero = arr[np.abs(arr) > 1e-15]
+    n_eff = int(len(nonzero))
+    pos_count = int(np.sum(nonzero > 0.0))
+    neg_count = int(np.sum(nonzero < 0.0))
+
+    if n_eff == 0:
+        return {"pos_count": 0, "neg_count": 0, "n_nonzero": 0, "p_value": 1.0}
+
+    k = min(pos_count, neg_count)
+    tail_prob = sum(math.comb(n_eff, j) for j in range(k + 1)) * (0.5**n_eff)
+    p_val = min(1.0, 2.0 * tail_prob)
+    return {
+        "pos_count": pos_count,
+        "neg_count": neg_count,
+        "n_nonzero": n_eff,
+        "p_value": float(p_val),
+    }
+
+
+def bootstrap_mean_ci(
+    values: np.ndarray | list[float],
+    n_boot: int = 10000,
+    confidence: float = 0.95,
+    seed: int = 42,
+) -> tuple[float, float]:
+    """Compute non-parametric percentile bootstrap confidence interval for the sample mean.
+
+    Parameters
+    ----------
+    values : np.ndarray | list[float]
+        Cross-sectional sample observations.
+    n_boot : int
+        Number of bootstrap resamples with replacement (default 10,000).
+    confidence : float
+        Confidence level in (0, 1) (default 0.95).
+    seed : int
+        Fixed RNG seed for deterministic reproducibility (default 42).
+
+    Returns
+    -------
+    tuple[float, float]
+        (ci_lower, ci_upper)
+    """
+    arr = np.asarray(values, dtype=float)
+    arr = arr[~np.isnan(arr)]
+    n = len(arr)
+    if n == 0:
+        return 0.0, 0.0
+    if n == 1:
+        return float(arr[0]), float(arr[0])
+
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, n, size=(n_boot, n))
+    boot_means = arr[idx].mean(axis=1)
+    alpha = 1.0 - confidence
+    low, high = np.quantile(boot_means, [alpha / 2.0, 1.0 - alpha / 2.0])
+    return float(low), float(high)
+
+
 def run_budget_event_study(
     market_data_path: str = "data/clean/market_daily.parquet",
     budget_events_path: str = "data/raw/budget_events.csv",
@@ -331,9 +421,11 @@ def run_budget_event_study(
         "nifty_day0_ar_pct",
         "nifty_car_minus1_plus1_pct",
         "nifty_car_0_plus5_pct",
+        "nifty_car_minus5_plus5_pct",
         "bank_nifty_day0_ar_pct",
         "bank_nifty_car_minus1_plus1_pct",
         "bank_nifty_car_0_plus5_pct",
+        "bank_nifty_car_minus5_plus5_pct",
         "vix_day0_change",
         "usdinr_day0_change",
     ]
@@ -342,18 +434,28 @@ def run_budget_event_study(
     for col in cols_to_test:
         vals = summary_df[col].to_numpy(dtype=float)
         mean_val = float(np.mean(vals))
+        median_val = float(np.median(vals))
         std_val = float(np.std(vals, ddof=1))
         se_val = std_val / math.sqrt(n_events)
         t_stat = mean_val / se_val if se_val > 1e-12 else 0.0
         p_val = student_t_pvalue(abs(t_stat), n_events - 1)
+        sign_res = exact_sign_test(vals)
+        ci_low, ci_high = bootstrap_mean_ci(vals, n_boot=10000, confidence=0.95, seed=42)
 
         stats[col] = {
             "mean": mean_val,
+            "median": median_val,
             "std": std_val,
             "se": se_val,
             "t_stat": t_stat,
             "p_value": p_val,
             "significant_at_05": p_val < 0.05,
+            "pos_count": int(sign_res["pos_count"]),
+            "neg_count": int(sign_res["neg_count"]),
+            "n_nonzero": int(sign_res["n_nonzero"]),
+            "sign_test_p_value": float(sign_res["p_value"]),
+            "bootstrap_ci_95_low": ci_low,
+            "bootstrap_ci_95_high": ci_high,
         }
 
     return summary_df, panel_df, stats
@@ -391,7 +493,7 @@ def plot_event_study_paths(
             color="#a0aec0",
             lw=1.2,
             alpha=0.6,
-            label=f"{evt}" if evt == events[0] else None,
+            label="Individual Budget Paths" if evt == events[0] else None,
         )
 
     axes[0].plot(
@@ -443,8 +545,10 @@ def plot_event_study_paths(
     axes[1].set_xlabel("Relative Trading Day (τ)")
     axes[1].legend(loc="upper left")
 
+    years = sorted(pd.to_datetime(pd.Series(events)).dt.year.unique())
+    yr_span = f"{years[0]} - {years[-1]}" if years else "All Events"
     plt.suptitle(
-        "Union Budget Event Study: Cumulative Abnormal Return Dynamics (2016 - 2024)",
+        f"Union Budget Event Study: Cumulative Abnormal Return Dynamics ({yr_span})",
         fontsize=14,
         fontweight="bold",
         y=1.02,

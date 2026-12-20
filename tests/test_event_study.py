@@ -19,7 +19,9 @@ import pandas as pd
 
 from src.event_study import (
     analyze_single_event,
+    bootstrap_mean_ci,
     compute_ols_market_model,
+    exact_sign_test,
     find_trading_day_index,
     run_budget_event_study,
     student_t_pvalue,
@@ -194,5 +196,35 @@ def test_actual_budget_events_study_execution():
 
     # 5. Cross-sectional statistics dict populated with required keys
     assert "nifty_car_minus1_plus1_pct" in stats
+    assert "nifty_car_minus5_plus5_pct" in stats
     assert "p_value" in stats["nifty_car_minus1_plus1_pct"]
     assert 0.0 <= stats["nifty_car_minus1_plus1_pct"]["p_value"] <= 1.0
+    assert 0.0 <= stats["nifty_car_minus1_plus1_pct"]["sign_test_p_value"] <= 1.0
+    assert (
+        stats["nifty_car_minus1_plus1_pct"]["bootstrap_ci_95_low"]
+        <= stats["nifty_car_minus1_plus1_pct"]["mean"]
+        <= stats["nifty_car_minus1_plus1_pct"]["bootstrap_ci_95_high"]
+    )
+
+
+def test_exact_sign_test_and_bootstrap_ci():
+    """Verify exact binomial two-sided sign test and percentile bootstrap 95% CI."""
+    # 8 of 8 strictly positive -> p = 2 * (1 / 256) = 0.0078125
+    all_pos = [1.0, 2.0, 1.5, 0.8, 1.2, 0.9, 1.1, 2.5]
+    res_pos = exact_sign_test(all_pos)
+    assert res_pos["pos_count"] == 8
+    assert res_pos["neg_count"] == 0
+    assert res_pos["n_nonzero"] == 8
+    assert math.isclose(float(res_pos["p_value"]), 2.0 / 256.0, abs_tol=1e-12)
+
+    # Balanced 4 positive, 4 negative, 1 exact zero -> n_nonzero = 8, p = 1.0
+    balanced = [-2.0, -1.0, -0.5, -0.2, 0.0, 0.2, 0.5, 1.0, 2.0]
+    res_bal = exact_sign_test(balanced)
+    assert res_bal["n_nonzero"] == 8
+    assert math.isclose(float(res_bal["p_value"]), 1.0, abs_tol=1e-12)
+
+    # Bootstrap CI on strictly positive values must exclude 0 and bracket sample mean
+    ci_low, ci_high = bootstrap_mean_ci(all_pos, n_boot=5000, confidence=0.95, seed=42)
+    sample_mean = float(np.mean(all_pos))
+    assert 0.0 < ci_low < sample_mean < ci_high
+
