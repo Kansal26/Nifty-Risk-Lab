@@ -63,46 +63,81 @@ Power BI on the web is optimized for clean star schemas with lightweight data mo
 
 ## 2. Standardized DAX Measures
 
-Create a dedicated measures table `_Measures` and insert the following exact DAX formulas:
+Create a dedicated measures table `_Measures` and insert the following exact DAX formulas.
 
-### 1. Latest NIFTY 50 Close
+> **Trading-Calendar Note**: Never filter point-in-time market cards with `LASTDATE(date_table[date])` directly—when the calendar dimension ends on a weekend or NSE holiday, `LASTDATE(date_table[date])` has no matching row in fact tables and returns `BLANK()`. Instead, anchor every point-in-time measure to the **latest available trading date** (`MAX(market_daily[date])` or `MAX(risk_metrics[date])`).
+
+### Core Point-in-Time & Summary Measures
+
+#### 1. Latest NIFTY 50 Close
 ```dax
-Latest Nifty Close = 
-CALCULATE(
-    MAX(market_daily[nifty50_close]),
-    LASTDATE(date_table[date]),
-    market_daily[nifty50_close] > 0
+Latest Nifty Close =
+VAR _LastTradingDate = MAX(market_daily[date])
+RETURN
+IF(
+    NOT ISBLANK(_LastTradingDate),
+    CALCULATE(
+        MAX(market_daily[nifty50_close]),
+        date_table[date] = _LastTradingDate
+    ),
+    BLANK()
 )
 ```
 
-### 2. Daily Return (Average Log Return in Selected Period)
+#### 2. Latest Daily Return (Card 2 — Single Most Recent Trading Session)
 ```dax
-Daily Return = 
+Latest Daily Return =
+VAR _LastTradingDate = MAX(market_daily[date])
+RETURN
+IF(
+    NOT ISBLANK(_LastTradingDate),
+    CALCULATE(
+        AVERAGE(market_daily[nifty50_log_return]),
+        date_table[date] = _LastTradingDate
+    ),
+    BLANK()
+)
+```
+
+#### 3. Average Daily Return (Selected Period)
+```dax
+Average Daily Return (Selected Period) =
 AVERAGE(market_daily[nifty50_log_return])
 ```
 
-### 3. Annualized Realized Volatility (20-Day Lookback)
+#### 4. Annualized Realized Volatility (20-Day Lookback)
 ```dax
-Annualised Realized Volatility = 
-CALCULATE(
-    AVERAGE(risk_metrics[nifty50_vol_20d]),
-    LASTDATE(date_table[date])
+Annualised Realized Volatility =
+VAR _LastTradingDate = MAX(risk_metrics[date])
+RETURN
+IF(
+    NOT ISBLANK(_LastTradingDate),
+    CALCULATE(
+        AVERAGE(risk_metrics[nifty50_vol_20d]),
+        date_table[date] = _LastTradingDate
+    ),
+    BLANK()
 )
 ```
 
-### 4. Latest India VIX Close
+#### 5. Latest India VIX Close
 ```dax
-Latest VIX = 
-CALCULATE(
-    MAX(market_daily[india_vix_close]),
-    LASTDATE(date_table[date]),
-    market_daily[india_vix_close] > 0
+Latest VIX =
+VAR _LastTradingDate = MAX(market_daily[date])
+RETURN
+IF(
+    NOT ISBLANK(_LastTradingDate),
+    CALCULATE(
+        MAX(market_daily[india_vix_close]),
+        date_table[date] = _LastTradingDate
+    ),
+    BLANK()
 )
 ```
 
-### 5. Volatility Risk Premium (VIX minus Realized Volatility)
+#### 6. Implied Minus Trailing Realized Spread (VIX minus 20D Realized Vol)
 ```dax
-VIX Minus Realized Volatility = 
+VIX Minus Realized Volatility =
 VAR _CurrentVIX = [Latest VIX]
 VAR _CurrentRealized = [Annualised Realized Volatility] * 100.0
 RETURN
@@ -113,24 +148,105 @@ IF(
 )
 ```
 
-### 6. Value at Risk (VaR) Exceptions Count
+#### 7. Value at Risk (VaR) Exceptions Count
 ```dax
-VaR Exceptions Count = 
+VaR Exceptions Count =
 SUM(risk_metrics[nifty50_exc_norm_99])
 ```
 
-### 7. Cumulative Abnormal Return (Average CAR[-1, +1] across Budgets)
+#### 8. Cumulative Abnormal Return (Average CAR[-1, +1] across Budgets)
 ```dax
-Average CAR = 
+Average CAR =
 AVERAGE(budget_events_summary[nifty_car_minus1_plus1_pct])
 ```
 
-### 8. NIFTY Current Drawdown
+#### 9. NIFTY Current Drawdown
 ```dax
-Nifty Current Drawdown = 
-CALCULATE(
-    AVERAGE(risk_metrics[nifty50_drawdown]),
-    LASTDATE(date_table[date])
+Nifty Current Drawdown =
+VAR _LastTradingDate = MAX(risk_metrics[date])
+RETURN
+IF(
+    NOT ISBLANK(_LastTradingDate),
+    CALCULATE(
+        AVERAGE(risk_metrics[nifty50_drawdown]),
+        date_table[date] = _LastTradingDate
+    ),
+    BLANK()
+)
+```
+
+---
+
+### Intermediate Time-Intelligence & Dynamic Risk Measures
+
+#### 10. YTD NIFTY Return (`DATESYTD`)
+Compounds daily log returns from January 1 of the active year through the latest filtered date ($\exp(\sum r_t) - 1$):
+```dax
+YTD NIFTY Return =
+VAR _YtdLogReturn =
+    CALCULATE(
+        SUM(market_daily[nifty50_log_return]),
+        DATESYTD(date_table[date])
+    )
+RETURN
+IF(
+    NOT ISBLANK(_YtdLogReturn),
+    EXP(_YtdLogReturn) - 1.0,
+    BLANK()
+)
+```
+
+#### 11. YoY Price Change % (`SAMEPERIODLASTYEAR`)
+Compares `[Latest Nifty Close]` against the latest available trading close in the prior-year period:
+```dax
+YoY Price Change % =
+VAR _CurrentClose = [Latest Nifty Close]
+VAR _PriorYearClose =
+    CALCULATE(
+        [Latest Nifty Close],
+        SAMEPERIODLASTYEAR(date_table[date])
+    )
+RETURN
+DIVIDE(_CurrentClose - _PriorYearClose, _PriorYearClose)
+```
+
+#### 12. Rolling 30D Avg VIX (`DATESINPERIOD`)
+Computes the trailing 30-calendar-day average India VIX anchored to the latest trading date in context:
+```dax
+Rolling 30D Avg VIX =
+VAR _AnchorDate = MAX(market_daily[date])
+RETURN
+IF(
+    NOT ISBLANK(_AnchorDate),
+    CALCULATE(
+        AVERAGE(market_daily[india_vix_close]),
+        DATESINPERIOD(date_table[date], _AnchorDate, -30, DAY)
+    ),
+    BLANK()
+)
+```
+
+#### 13. Dynamic VaR Breach Rate % (`DIVIDE`)
+Computes empirical 99% VaR breach frequency dynamically over whatever date window is selected in the report slicer (automatically excluding the 250-day rolling warmup where `nifty50_exc_norm_99` is blank):
+```dax
+Dynamic VaR Breach Rate % =
+VAR _Breaches = SUM(risk_metrics[nifty50_exc_norm_99])
+VAR _EvaluatedTradingDays = COUNT(risk_metrics[nifty50_exc_norm_99])
+RETURN
+DIVIDE(_Breaches, _EvaluatedTradingDays)
+```
+
+#### 14. Conditional Formatting Flag for VaR Breaches
+Returns hex status colors for Power BI conditional formatting (`Field value` rule on scatter points, table rows, or KPI cards):
+```dax
+VaR Breach Conditional Flag =
+VAR _BreachFlag = MAX(risk_metrics[nifty50_exc_norm_99])
+RETURN
+SWITCH(
+    TRUE(),
+    ISBLANK(_BreachFlag), "#9CA3AF",
+    _BreachFlag = 1, "#DC2626",
+    "#16A34A"
 )
 ```
 
@@ -144,9 +260,9 @@ CALCULATE(
 
 #### Layout & Visual Cards:
 1. **Header KPI Cards (Top Banner)**:
-   - Card 1: `[Latest Nifty Close]` (Formatted as Currency ₹, e.g. `₹25,227.95` on `2026-11-18`).
-   - Card 2: `[Daily Return]` (Formatted as Percentage, e.g. `-0.63%` on `2026-11-18`).
-   - Card 3: `[Latest VIX]` (Formatted as Points, e.g. `15.57` on `2026-11-18`).
+   - Card 1: `[Latest Nifty Close]` (Formatted as Currency ₹, e.g. `₹25,227.95` on `2026-11-18`; companion subtitle `[YTD NIFTY Return]` / `[YoY Price Change %]`).
+   - Card 2: `[Latest Daily Return]` (Formatted as Percentage, e.g. `-0.63%` on `2026-11-18`; period mean exposed separately via `[Average Daily Return (Selected Period)]` = `+0.04%`).
+   - Card 3: `[Latest VIX]` (Formatted as Points, e.g. `15.57` on `2026-11-18`; companion `[Rolling 30D Avg VIX]`).
    - Card 4: `Bank NIFTY Close` (Formatted as Currency ₹, e.g. `₹62,038.65` on `2026-11-18`).
 2. **Slicers (Top Left & Side Panel)**:
    - Date Range Slicer: `date_table[date]` (Relative date slider or Year dropdown).
@@ -176,7 +292,7 @@ CALCULATE(
    - Card 1: `[Annualised Realized Volatility]` (20-day annualized, e.g. `14.06%` on `2026-11-18`).
    - Card 2: `[VIX Minus Realized Volatility]` (VRP spread, e.g. `+1.51 pts`).
    - Card 3: `[Nifty Current Drawdown]` (`-4.18%` on `2026-11-18`).
-   - Card 4: `[VaR Exceptions Count]` (Total 99% Normal VaR breaches: `50` breaches).
+   - Card 4: `[VaR Exceptions Count]` (Total 99% Normal VaR breaches: `50` breaches; dynamic rate via `[Dynamic VaR Breach Rate %]` = `1.87%`).
 2. **Visual 1 (Dual Line Chart - Top Half)**:
    - X-Axis: `date_table[date]`
    - Y-Axis: `vol_comparison[india_vix_close]` (Implied Volatility) vs `vol_comparison[trailing_vol_21d]` (Realized Volatility).
@@ -185,13 +301,13 @@ CALCULATE(
    - Y-Axis: `risk_metrics[nifty50_drawdown]` (Underwater drawdown curve from 0% down to -38.44% trough on 2020-03-23).
 4. **Visual 3 (Line & Scatter Chart - Bottom Right)**:
    - X-Axis: `date_table[date]`
-   - Line: `risk_metrics[nifty50_var_norm_99]` (1-day 99% VaR threshold cutoff).
-   - Scatter/Dots: `market_daily[nifty50_log_return]` where return breached VaR cutoff (Exception points highlighted in red).
+   - Lines: `risk_metrics[nifty50_var_norm_99]`, `risk_metrics[nifty50_var_ewma_99]`, `risk_metrics[nifty50_var_t_99]`, and `risk_metrics[nifty50_cvar_t_99]`.
+   - Scatter/Dots: `market_daily[nifty50_log_return]` colored dynamically via `[VaR Breach Conditional Flag]` (`#DC2626` on breaches).
 5. **Backtest Summary Table (Side / Popup Matrix)**:
-   - Matrix Visual from `exports/var_backtest.csv`: Columns `Asset`, `Model`, `Confidence`, `Expected Exceptions`, `Actual Exceptions`, `Ratio`, `Kupiec LR`, `p-value`, `Outcome`.
+   - Matrix Visual from `exports/var_backtest.csv`: Columns `asset`, `model`, `confidence_level`, `expected_exceptions`, `actual_exceptions`, `exception_ratio`, `kupiec_lr_stat`, `p_value`, `lr_ind_stat`, `p_value_ind`, `lr_cc_stat`, `p_value_cc`, `mean_cvar_pct`, `outcome`, `cc_outcome`.
 
 #### Headline Finding (Written strictly from the data):
-> **Data Headline:** "Parametric Normal 99% VaR models suffered 50 exceptions versus 26.7 expected (1.87x failure ratio, Kupiec LR = 16.289, $p = 0.0001$), decisively rejecting Gaussian tail assumptions due to fat-tailed crash clustering. The maximum drawdown reached -38.44% on 2020-03-23."
+> **Data Headline:** "Parametric Normal 99% VaR suffered 50 exceptions versus 26.7 expected (1.87x ratio, Kupiec $p = 0.0001$, Conditional Coverage $p < 0.0001$), rejecting Gaussian tail assumptions. Location-scale Student-t MLE cuts 99% breaches to 37 on NIFTY 50 ($p = 0.0592$) and 30 on Bank NIFTY ($p = 0.5330$), while RiskMetrics EWMA ($\lambda = 0.94$) eliminates 99% breach clustering (Independence $p = 0.9465$) and passes 95% Conditional Coverage ($p = 0.1610$)."
 
 #### What This Cannot Tell You:
 > **Limitations Note:** "Value at Risk specifies the minimum threshold loss expected at a given confidence level, but provides zero information about tail severity or maximum loss beyond that threshold (Expected Shortfall). Historical simulation assumes past return distributions repeat."
@@ -231,7 +347,7 @@ CALCULATE(
 1. **Top Slicers & Filters**:
    - Budget Event Slicer: Dropdown from `budget_events_summary[event_date]` (covers the 9 most recent budgets between `2019-07-05` and `2026-02-01`).
    - Series Filter / Legend: `budget_event_paths[series_label]` (allows selecting individual budget dates or `'Average'` for the cross-event average line).
-   - Budget Type Filter: Slicer for `'Union Budget'` vs `'Interim Budget'`.
+   - Budget Type Filter: Slicer on `budget_events_summary[budget_type]` (`'Regular'` vs `'Interim'`).
 2. **Header KPI Cards**:
    - Card 1: `Average CAR[-1, +1]`: `+0.71%` (exact mean $+0.7095\%$, $t = +0.842, p = 0.4240$).
    - Card 2: `Average CAR[0, +5]`: `+0.82%` (exact mean $+0.8168\%$, $t = +0.705, p = 0.5006$).
