@@ -11,9 +11,9 @@ Models & Calculations:
 Assumptions:
 - European-style exercise (exercisable only at maturity T).
 - Frictionless markets (no transaction costs, continuous trading, borrow/lend at risk-free rate r).
-- Constant risk-free interest rate r over the life of the option.
+- Constant risk-free interest rate r and continuous dividend yield q over the life of the option.
 - Constant volatility sigma > 0.
-- Underlying asset price follows a Geometric Brownian Motion with zero dividends (q = 0).
+- Underlying asset price follows a Geometric Brownian Motion with continuous dividend yield q.
 """
 
 from __future__ import annotations
@@ -68,12 +68,17 @@ def standard_normal_pdf(x: float) -> float:
 
 
 def compute_d1_d2(
-    spot: float, strike: float, rate: float, sigma: float, time_to_maturity: float
+    spot: float,
+    strike: float,
+    rate: float,
+    sigma: float,
+    time_to_maturity: float,
+    q: float = 0.0,
 ) -> tuple[float, float]:
-    """Compute the d1 and d2 arguments in the Black-Scholes formula.
+    """Compute the d1 and d2 arguments in the Black-Scholes-Merton formula.
 
     Formulas:
-        d1 = [ln(S / K) + (r + 0.5 * sigma^2) * T] / [sigma * sqrt(T)]
+        d1 = [ln(S / K) + (r - q + 0.5 * sigma^2) * T] / [sigma * sqrt(T)]
         d2 = d1 - sigma * sqrt(T)
 
     Parameters
@@ -88,6 +93,8 @@ def compute_d1_d2(
         Annualized volatility (sigma > 0).
     time_to_maturity : float
         Time to maturity in years (T > 0).
+    q : float
+        Continuous annualized dividend yield (default 0.0).
 
     Returns
     -------
@@ -102,7 +109,7 @@ def compute_d1_d2(
         raise ValueError("Time to maturity must be strictly positive.")
 
     sqrt_t = math.sqrt(time_to_maturity)
-    d1 = (math.log(spot / strike) + (rate + 0.5 * sigma * sigma) * time_to_maturity) / (
+    d1 = (math.log(spot / strike) + (rate - q + 0.5 * sigma * sigma) * time_to_maturity) / (
         sigma * sqrt_t
     )
     d2 = d1 - sigma * sqrt_t
@@ -116,12 +123,13 @@ def black_scholes_price(
     sigma: float,
     time_to_maturity: float,
     option_type: Literal["call", "put"] = "call",
+    q: float = 0.0,
 ) -> float:
-    """Calculate Black-Scholes-Merton European option price.
+    """Calculate Black-Scholes-Merton European option price with continuous dividend yield q.
 
     Formulas:
-        Call: C = S * N(d1) - K * exp(-r * T) * N(d2)
-        Put:  P = K * exp(-r * T) * N(-d2) - S * N(-d1)
+        Call: C = S * exp(-q * T) * N(d1) - K * exp(-r * T) * N(d2)
+        Put:  P = K * exp(-r * T) * N(-d2) - S * exp(-q * T) * N(-d1)
 
     Parameters
     ----------
@@ -137,20 +145,29 @@ def black_scholes_price(
         Time to maturity in years (e.g. 0.5 for 6 months).
     option_type : Literal['call', 'put']
         Option type ('call' or 'put').
+    q : float
+        Continuous annualized dividend yield (default 0.0).
 
     Returns
     -------
     float
         Theoretical European option price.
     """
-    d1, d2 = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity)
-    discount = math.exp(-rate * time_to_maturity)
+    d1, d2 = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity, q=q)
+    discount_r = math.exp(-rate * time_to_maturity)
+    discount_q = math.exp(-q * time_to_maturity)
 
     opt = option_type.lower().strip()
     if opt == "call":
-        return spot * standard_normal_cdf(d1) - strike * discount * standard_normal_cdf(d2)
+        return (
+            spot * discount_q * standard_normal_cdf(d1)
+            - strike * discount_r * standard_normal_cdf(d2)
+        )
     elif opt == "put":
-        return strike * discount * standard_normal_cdf(-d2) - spot * standard_normal_cdf(-d1)
+        return (
+            strike * discount_r * standard_normal_cdf(-d2)
+            - spot * discount_q * standard_normal_cdf(-d1)
+        )
     else:
         raise ValueError(f"Invalid option_type: '{option_type}'. Must be 'call' or 'put'.")
 
@@ -162,29 +179,31 @@ def delta(
     sigma: float,
     time_to_maturity: float,
     option_type: Literal["call", "put"] = "call",
+    q: float = 0.0,
 ) -> float:
     """Calculate Delta: rate of change of option price with respect to underlying spot price.
 
     Formulas:
-        Delta_call = N(d1)                  in [0, 1]
-        Delta_put  = N(d1) - 1 = -N(-d1)    in [-1, 0]
+        Delta_call = exp(-q * T) * N(d1)
+        Delta_put  = exp(-q * T) * (N(d1) - 1) = -exp(-q * T) * N(-d1)
 
     Parameters
     ----------
-    spot, strike, rate, sigma, time_to_maturity, option_type
-        Standard Black-Scholes inputs.
+    spot, strike, rate, sigma, time_to_maturity, option_type, q
+        Standard Black-Scholes-Merton inputs.
 
     Returns
     -------
     float
         Option Delta.
     """
-    d1, _ = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity)
+    d1, _ = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity, q=q)
+    discount_q = math.exp(-q * time_to_maturity)
     opt = option_type.lower().strip()
     if opt == "call":
-        return standard_normal_cdf(d1)
+        return discount_q * standard_normal_cdf(d1)
     elif opt == "put":
-        return standard_normal_cdf(d1) - 1.0
+        return discount_q * (standard_normal_cdf(d1) - 1.0)
     else:
         raise ValueError(f"Invalid option_type: '{option_type}'")
 
@@ -195,26 +214,28 @@ def gamma(
     rate: float,
     sigma: float,
     time_to_maturity: float,
+    q: float = 0.0,
 ) -> float:
     """Calculate Gamma: second derivative of option price with respect to spot price.
 
     Formula:
-        Gamma = n(d1) / [S * sigma * sqrt(T)] >= 0
+        Gamma = exp(-q * T) * n(d1) / [S * sigma * sqrt(T)] >= 0
     Identical for both European calls and puts.
 
     Parameters
     ----------
-    spot, strike, rate, sigma, time_to_maturity
-        Standard Black-Scholes inputs.
+    spot, strike, rate, sigma, time_to_maturity, q
+        Standard Black-Scholes-Merton inputs.
 
     Returns
     -------
     float
         Option Gamma (non-negative).
     """
-    d1, _ = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity)
+    d1, _ = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity, q=q)
+    discount_q = math.exp(-q * time_to_maturity)
     sqrt_t = math.sqrt(time_to_maturity)
-    return standard_normal_pdf(d1) / (spot * sigma * sqrt_t)
+    return discount_q * standard_normal_pdf(d1) / (spot * sigma * sqrt_t)
 
 
 def vega(
@@ -223,25 +244,27 @@ def vega(
     rate: float,
     sigma: float,
     time_to_maturity: float,
+    q: float = 0.0,
 ) -> float:
     """Calculate Vega: rate of change of option price with respect to volatility sigma.
 
     Formula:
-        Vega = S * sqrt(T) * n(d1) >= 0
+        Vega = S * exp(-q * T) * sqrt(T) * n(d1) >= 0
     Identical for both European calls and puts.
 
     Parameters
     ----------
-    spot, strike, rate, sigma, time_to_maturity
-        Standard Black-Scholes inputs.
+    spot, strike, rate, sigma, time_to_maturity, q
+        Standard Black-Scholes-Merton inputs.
 
     Returns
     -------
     float
         Option Vega (non-negative).
     """
-    d1, _ = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity)
-    return spot * math.sqrt(time_to_maturity) * standard_normal_pdf(d1)
+    d1, _ = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity, q=q)
+    discount_q = math.exp(-q * time_to_maturity)
+    return spot * discount_q * math.sqrt(time_to_maturity) * standard_normal_pdf(d1)
 
 
 def theta(
@@ -251,37 +274,49 @@ def theta(
     sigma: float,
     time_to_maturity: float,
     option_type: Literal["call", "put"] = "call",
+    q: float = 0.0,
 ) -> float:
     """Calculate Theta: time decay rate (-dV / dT).
 
     Formulas:
-        Theta_call = - [S * n(d1) * sigma] / [2 * sqrt(T)] - r * K * exp(-r * T) * N(d2)
-        Theta_put  = - [S * n(d1) * sigma] / [2 * sqrt(T)] + r * K * exp(-r * T) * N(-d2)
+        Theta_call = -[S * exp(-q*T) * n(d1) * sigma] / [2 * sqrt(T)]
+                     - r * K * exp(-r*T) * N(d2) + q * S * exp(-q*T) * N(d1)
+        Theta_put  = -[S * exp(-q*T) * n(d1) * sigma] / [2 * sqrt(T)]
+                     + r * K * exp(-r*T) * N(-d2) - q * S * exp(-q*T) * N(-d1)
 
     Note:
         Reported as annualized rate (-dV/dT). To obtain decay per calendar day, divide by 365.
 
     Parameters
     ----------
-    spot, strike, rate, sigma, time_to_maturity, option_type
-        Standard Black-Scholes inputs.
+    spot, strike, rate, sigma, time_to_maturity, option_type, q
+        Standard Black-Scholes-Merton inputs.
 
     Returns
     -------
     float
         Option Theta (annualized).
     """
-    d1, d2 = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity)
+    d1, d2 = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity, q=q)
     sqrt_t = math.sqrt(time_to_maturity)
-    discount = math.exp(-rate * time_to_maturity)
+    discount_r = math.exp(-rate * time_to_maturity)
+    discount_q = math.exp(-q * time_to_maturity)
 
-    term1 = -(spot * standard_normal_pdf(d1) * sigma) / (2.0 * sqrt_t)
+    term1 = -(spot * discount_q * standard_normal_pdf(d1) * sigma) / (2.0 * sqrt_t)
 
     opt = option_type.lower().strip()
     if opt == "call":
-        return term1 - rate * strike * discount * standard_normal_cdf(d2)
+        return (
+            term1
+            - rate * strike * discount_r * standard_normal_cdf(d2)
+            + q * spot * discount_q * standard_normal_cdf(d1)
+        )
     elif opt == "put":
-        return term1 + rate * strike * discount * standard_normal_cdf(-d2)
+        return (
+            term1
+            + rate * strike * discount_r * standard_normal_cdf(-d2)
+            - q * spot * discount_q * standard_normal_cdf(-d1)
+        )
     else:
         raise ValueError(f"Invalid option_type: '{option_type}'")
 
@@ -293,6 +328,7 @@ def rho(
     sigma: float,
     time_to_maturity: float,
     option_type: Literal["call", "put"] = "call",
+    q: float = 0.0,
 ) -> float:
     """Calculate Rho: rate of change of option price with respect to risk-free rate r.
 
@@ -302,23 +338,23 @@ def rho(
 
     Parameters
     ----------
-    spot, strike, rate, sigma, time_to_maturity, option_type
-        Standard Black-Scholes inputs.
+    spot, strike, rate, sigma, time_to_maturity, option_type, q
+        Standard Black-Scholes-Merton inputs.
 
     Returns
     -------
     float
         Option Rho.
     """
-    _, d2 = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity)
-    discount = math.exp(-rate * time_to_maturity)
+    _, d2 = compute_d1_d2(spot, strike, rate, sigma, time_to_maturity, q=q)
+    discount_r = math.exp(-rate * time_to_maturity)
     t = time_to_maturity
 
     opt = option_type.lower().strip()
     if opt == "call":
-        return strike * t * discount * standard_normal_cdf(d2)
+        return strike * t * discount_r * standard_normal_cdf(d2)
     elif opt == "put":
-        return -strike * t * discount * standard_normal_cdf(-d2)
+        return -strike * t * discount_r * standard_normal_cdf(-d2)
     else:
         raise ValueError(f"Invalid option_type: '{option_type}'")
 
@@ -330,13 +366,14 @@ def all_greeks(
     sigma: float,
     time_to_maturity: float,
     option_type: Literal["call", "put"] = "call",
+    q: float = 0.0,
 ) -> dict[str, float]:
     """Calculate price and all five standard Greeks in a single call.
 
     Parameters
     ----------
-    spot, strike, rate, sigma, time_to_maturity, option_type
-        Standard Black-Scholes inputs.
+    spot, strike, rate, sigma, time_to_maturity, option_type, q
+        Standard Black-Scholes-Merton inputs.
 
     Returns
     -------
@@ -344,12 +381,12 @@ def all_greeks(
         Dictionary with price, delta, gamma, vega, theta, and rho.
     """
     return {
-        "price": black_scholes_price(spot, strike, rate, sigma, time_to_maturity, option_type),
-        "delta": delta(spot, strike, rate, sigma, time_to_maturity, option_type),
-        "gamma": gamma(spot, strike, rate, sigma, time_to_maturity),
-        "vega": vega(spot, strike, rate, sigma, time_to_maturity),
-        "theta": theta(spot, strike, rate, sigma, time_to_maturity, option_type),
-        "rho": rho(spot, strike, rate, sigma, time_to_maturity, option_type),
+        "price": black_scholes_price(spot, strike, rate, sigma, time_to_maturity, option_type, q=q),
+        "delta": delta(spot, strike, rate, sigma, time_to_maturity, option_type, q=q),
+        "gamma": gamma(spot, strike, rate, sigma, time_to_maturity, q=q),
+        "vega": vega(spot, strike, rate, sigma, time_to_maturity, q=q),
+        "theta": theta(spot, strike, rate, sigma, time_to_maturity, option_type, q=q),
+        "rho": rho(spot, strike, rate, sigma, time_to_maturity, option_type, q=q),
     }
 
 
@@ -363,11 +400,12 @@ def implied_volatility(
     initial_sigma: float = 0.20,
     tol: float = VOL_TOL,
     max_iter: int = MAX_ITER,
+    q: float = 0.0,
 ) -> float:
     """Solve for implied volatility using Newton-Raphson with Bisection fallback.
 
     Objective:
-        Find sigma such that BlackScholes(S, K, r, sigma, T) - target_price = 0
+        Find sigma such that BlackScholes(S, K, r, sigma, T, q) - target_price = 0
 
     Parameters
     ----------
@@ -389,6 +427,8 @@ def implied_volatility(
         Convergence tolerance on volatility.
     max_iter : int
         Maximum number of iterations.
+    q : float
+        Continuous annualized dividend yield (default 0.0).
 
     Returns
     -------
@@ -400,36 +440,39 @@ def implied_volatility(
     ValueError
         If target price violates no-arbitrage lower/upper bounds.
     """
-    discount = math.exp(-rate * time_to_maturity)
+    discount_r = math.exp(-rate * time_to_maturity)
+    discount_q = math.exp(-q * time_to_maturity)
     opt = option_type.lower().strip()
 
-    # Intrinsic / no-arbitrage lower bound check
+    # Intrinsic / no-arbitrage lower & upper bound check
     if opt == "call":
-        intrinsic = max(0.0, spot - strike * discount)
-        if target_price < intrinsic - 1e-7 or target_price >= spot:
+        upper = spot * discount_q
+        intrinsic = max(0.0, upper - strike * discount_r)
+        if target_price < intrinsic - 1e-7 or target_price >= upper:
             raise ValueError(
                 f"Target call price {target_price:.4f} violates "
-                f"arbitrage bounds [{intrinsic:.4f}, {spot:.4f}]"
+                f"arbitrage bounds [{intrinsic:.4f}, {upper:.4f}]"
             )
     elif opt == "put":
-        intrinsic = max(0.0, strike * discount - spot)
-        if target_price < intrinsic - 1e-7 or target_price >= strike * discount:
+        upper = strike * discount_r
+        intrinsic = max(0.0, upper - spot * discount_q)
+        if target_price < intrinsic - 1e-7 or target_price >= upper:
             raise ValueError(
                 f"Target put price {target_price:.4f} violates "
-                f"arbitrage bounds [{intrinsic:.4f}, {strike * discount:.4f}]"
+                f"arbitrage bounds [{intrinsic:.4f}, {upper:.4f}]"
             )
 
     sigma = initial_sigma
 
     # 1. Try Newton-Raphson (rapid quadratic convergence)
     for _ in range(max_iter):
-        price = black_scholes_price(spot, strike, rate, sigma, time_to_maturity, opt)
+        price = black_scholes_price(spot, strike, rate, sigma, time_to_maturity, opt, q=q)
         diff = price - target_price
 
         if abs(diff) < 1e-10:
             return sigma
 
-        v = vega(spot, strike, rate, sigma, time_to_maturity)
+        v = vega(spot, strike, rate, sigma, time_to_maturity, q=q)
         if v > 1e-8:
             sigma_new = sigma - diff / v
             if abs(sigma_new - sigma) < tol and sigma_new > 0:
@@ -445,7 +488,7 @@ def implied_volatility(
     low, high = 1e-4, 5.0
     for _ in range(max_iter * 2):
         mid = 0.5 * (low + high)
-        mid_price = black_scholes_price(spot, strike, rate, mid, time_to_maturity, opt)
+        mid_price = black_scholes_price(spot, strike, rate, mid, time_to_maturity, opt, q=q)
         diff = mid_price - target_price
 
         if abs(diff) < 1e-9 or (high - low) < tol:
@@ -466,6 +509,7 @@ def compute_option_surface(
     sigmas: np.ndarray | list[float],
     maturities: np.ndarray | list[float],
     option_type: Literal["call", "put"] = "call",
+    q: float = 0.0,
 ) -> dict[str, np.ndarray]:
     """Compute price and Greeks across a 2D grid of volatilities and maturities.
 
@@ -483,6 +527,8 @@ def compute_option_surface(
         Array of maturities in years (columns).
     option_type : Literal['call', 'put']
         Option type.
+    q : float
+        Continuous annualized dividend yield (default 0.0).
 
     Returns
     -------
@@ -507,7 +553,7 @@ def compute_option_surface(
 
     for i, s_val in enumerate(sig_arr):
         for j, t_val in enumerate(mat_arr):
-            greeks = all_greeks(spot, strike, rate, float(s_val), float(t_val), option_type)
+            greeks = all_greeks(spot, strike, rate, float(s_val), float(t_val), option_type, q=q)
             for k in results:
                 results[k][i, j] = greeks[k]
 
