@@ -122,16 +122,22 @@ def test_var_backtest_and_correlations_structure(tmp_path):
     out_dir = str(tmp_path / "exports")
     export_all_powerbi_tables(output_dir=out_dir)
 
-    # VaR backtest: 8 rows (2 assets * 2 conf levels * 2 models)
+    # VaR backtest: 16 rows (2 assets * 2 conf levels * 4 models)
     df_backtest = pd.read_csv(os.path.join(out_dir, "var_backtest.csv"))
-    assert len(df_backtest) == 8
+    assert len(df_backtest) == 16
     assert set(df_backtest["asset"].unique()) == {"NIFTY 50", "Bank NIFTY"}
     assert set(df_backtest["model"].unique()) == {
         "Historical Simulation",
         "Parametric Normal",
+        "EWMA (RiskMetrics)",
+        "Student-t",
     }
     assert "kupiec_lr_stat" in df_backtest.columns
     assert "p_value" in df_backtest.columns
+    assert "lr_ind_stat" in df_backtest.columns
+    assert "p_value_ind" in df_backtest.columns
+    assert "lr_cc_stat" in df_backtest.columns
+    assert "p_value_cc" in df_backtest.columns
 
     # Correlations table: 60d rolling correlations
     df_corr = pd.read_csv(os.path.join(out_dir, "correlations.csv"))

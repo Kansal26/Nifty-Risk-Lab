@@ -1,33 +1,45 @@
 # Risk Analytics & Value-at-Risk Backtest Findings
 
-This report documents the empirical risk dynamics, maximum drawdowns, and 1-day Value at Risk (VaR) backtests for **NIFTY 50** and **Bank NIFTY** over the period **2015 to present**.
+This report documents the empirical risk dynamics, maximum drawdowns, Expected Shortfall (CVaR), and 1-day Value at Risk (VaR) backtests for **NIFTY 50** and **Bank NIFTY** over the period **2015 to present**.
 
 ---
 
-## 1. Value at Risk Backtest Results
+## 1. Value at Risk & Expected Shortfall Backtest Results
 
-The models evaluate a **1-day forecast horizon** using a **250-trading-day rolling lookback window** that strictly uses historical returns up to date $t-1$ (zero bias).
+All models evaluate a **1-day forecast horizon** strictly using historical returns up to date $t-1$ (zero look-ahead bias) across $N = 2,673$ out-of-sample evaluation days:
+- **Historical Simulation & Parametric Normal**: 250-day rolling window $[t-250, t-1]$.
+- **EWMA (RiskMetrics, $\lambda = 0.94$)**: Recursive conditional variance updated up to $t-1$.
+- **Student-t (MLE)**: Location-scale Student-$t$ fitted via EM maximum likelihood on $[t-250, t-1]$.
 
-| Asset | Model | Conf | Eval Days | Expected | Observed | Empirical Rate (%) | Expected Rate (%) | Ratio | Kupiec LR | P-Value | Verdict |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **NIFTY 50** | Historical | 95% | 2673 | 133.7 | 144 | 5.39% | 5.00% | 1.08x | 0.82 | 0.3641 | Accept (Valid) |
-| **NIFTY 50** | Historical | 99% | 2673 | 26.7 | 42 | 1.57% | 1.00% | 1.57x | 7.51 | 0.0061 | Reject (Underestimates) |
-| **NIFTY 50** | Parametric Normal | 95% | 2673 | 133.7 | 135 | 5.05% | 5.00% | 1.01x | 0.01 | 0.9048 | Accept (Valid) |
-| **NIFTY 50** | Parametric Normal | 99% | 2673 | 26.7 | 50 | 1.87% | 1.00% | 1.87x | 16.29 | 0.0001 | Reject (Underestimates) |
-| **Bank NIFTY** | Historical | 95% | 2673 | 133.7 | 153 | 5.72% | 5.00% | 1.14x | 2.82 | 0.0929 | Accept (Valid) |
-| **Bank NIFTY** | Historical | 99% | 2673 | 26.7 | 41 | 1.53% | 1.00% | 1.53x | 6.62 | 0.0101 | Reject (Underestimates) |
-| **Bank NIFTY** | Parametric Normal | 95% | 2673 | 133.7 | 126 | 4.71% | 5.00% | 0.94x | 0.47 | 0.4932 | Accept (Valid) |
-| **Bank NIFTY** | Parametric Normal | 99% | 2673 | 26.7 | 50 | 1.87% | 1.00% | 1.87x | 16.29 | 0.0001 | Reject (Underestimates) |
+| Asset | Model | Conf | Eval Days | Exp | Obs | Ratio | Kupiec LR ($p$) | Christoffersen Ind LR ($p$) | Cond. Cov LR ($p$) | Mean CVaR | Mean Breach | POF / CC |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **NIFTY 50** | Historical | 95% | 2673 | 133.7 | 144 | 1.08x | 0.82 (0.3641) | 15.72 (0.0001) | 16.54 (0.0003) | -2.24% | -2.17% | Pass / Reject |
+| **NIFTY 50** | Historical | 99% | 2673 | 26.7 | 42 | 1.57x | 7.51 (0.0061) | 4.68 (0.0306) | 12.18 (0.0023) | -3.49% | -3.18% | Reject / Reject |
+| **NIFTY 50** | Parametric Normal | 95% | 2673 | 133.7 | 135 | 1.01x | 0.01 (0.9048) | 25.01 (0.0000) | 25.02 (0.0000) | -1.95% | -2.17% | Pass / Reject |
+| **NIFTY 50** | Parametric Normal | 99% | 2673 | 26.7 | 50 | 1.87x | 16.29 (0.0001) | 5.89 (0.0152) | 22.18 (0.0000) | -2.53% | -3.16% | Reject / Reject |
+| **NIFTY 50** | EWMA (RiskMetrics) | 95% | 2673 | 133.7 | 154 | 1.15x | 3.12 (0.0775) | 0.54 (0.4639) | 3.65 (0.1610) | -1.85% | -2.00% | Pass / Pass |
+| **NIFTY 50** | EWMA (RiskMetrics) | 99% | 2673 | 26.7 | 50 | 1.87x | 16.29 (0.0001) | 0.01 (0.9465) | 16.29 (0.0003) | -2.40% | -2.92% | Reject / Reject |
+| **NIFTY 50** | Student-t | 95% | 2673 | 133.7 | 165 | 1.23x | 7.23 (0.0072) | 22.91 (0.0000) | 30.14 (0.0000) | -2.10% | -2.07% | Reject / Reject |
+| **NIFTY 50** | Student-t | 99% | 2673 | 26.7 | 37 | 1.38x | 3.56 (0.0592) | 2.60 (0.1071) | 6.16 (0.0461) | -3.49% | -3.58% | Pass / Reject |
+| **Bank NIFTY** | Historical | 95% | 2673 | 133.7 | 153 | 1.14x | 2.82 (0.0929) | 10.47 (0.0012) | 13.30 (0.0013) | -2.88% | -2.74% | Pass / Reject |
+| **Bank NIFTY** | Historical | 99% | 2673 | 26.7 | 41 | 1.53x | 6.62 (0.0101) | 4.92 (0.0266) | 11.53 (0.0031) | -4.37% | -4.06% | Reject / Reject |
+| **Bank NIFTY** | Parametric Normal | 95% | 2673 | 133.7 | 126 | 0.94x | 0.47 (0.4932) | 11.10 (0.0009) | 11.57 (0.0031) | -2.56% | -2.91% | Pass / Reject |
+| **Bank NIFTY** | Parametric Normal | 99% | 2673 | 26.7 | 50 | 1.87x | 16.29 (0.0001) | 13.26 (0.0003) | 29.55 (0.0000) | -3.33% | -4.17% | Reject / Reject |
+| **Bank NIFTY** | EWMA (RiskMetrics) | 95% | 2673 | 133.7 | 148 | 1.11x | 1.57 (0.2103) | 3.88 (0.0488) | 5.45 (0.0654) | -2.43% | -2.61% | Pass / Pass |
+| **Bank NIFTY** | EWMA (RiskMetrics) | 99% | 2673 | 26.7 | 54 | 2.02x | 21.69 (0.0000) | 2.39 (0.1221) | 24.08 (0.0000) | -3.14% | -3.52% | Reject / Reject |
+| **Bank NIFTY** | Student-t | 95% | 2673 | 133.7 | 154 | 1.15x | 3.12 (0.0775) | 10.16 (0.0014) | 13.28 (0.0013) | -2.84% | -2.73% | Pass / Reject |
+| **Bank NIFTY** | Student-t | 99% | 2673 | 26.7 | 30 | 1.12x | 0.39 (0.5330) | 13.42 (0.0002) | 13.81 (0.0010) | -4.75% | -4.91% | Pass / Reject |
 
 ---
 
 ## 2. Key Findings and Tail Risk Interpretation
 
-### 2.1 Underestimation of Tail Risk Under the Normal Assumption
-- **The 99% Parametric Normal model significantly underestimates tail risk:**
-  - For both NIFTY 50 and Bank NIFTY, observed exceptions at the 99% confidence level exceed theoretical expectations by **1.5x to 1.8x**.
-  - The Kupiec Proportion of Failures (POF) test statistically rejects the null hypothesis ($p < 0.01$) that the normal distribution adequately captures 99% tail losses.
-  - **Econometric Rationale**: Daily equity index returns exhibit pronounced **leptokurtosis (fat tails and excess kurtosis > 4.5)**. Extreme market shocks (such as the March 2020 COVID crisis and June 2024 election outcome day) occur with much higher frequency than a thin-tailed Gaussian distribution predicts.
+### 2.1 Underestimation of Tail Risk Under the Normal Assumption & Remedies
+- **99% Parametric Normal VaR fails both unconditional and conditional coverage:**
+  - Observed 99% Normal breaches (`50`) exceed expected breaches (`26.7`) by **1.87x** (Kupiec $p = 0.0001$, Conditional Coverage $p = 0.0000$).
+  - **Fat-Tail Remedy (Student-t VaR)**: Fitting a location-scale Student-$t$ distribution on the lagged 250-day window lowers 99% breaches to `37` on NIFTY 50 (Kupiec $p = 0.0592$) and `30` on Bank NIFTY (Kupiec $p = 0.5330$), passing unconditional coverage at 99% on both indices.
+  - **Volatility-Clustering Remedy (EWMA $\lambda = 0.94$)**: Static 250-day rolling windows suffer clustered breaches during rapid regime shifts (e.g., March 2020 COVID crash), causing 95% Normal and Historical VaR to fail Christoffersen's Independence test ($p \le 0.0012$). EWMA adapts conditional variance immediately after shocks, passing 95% Conditional Coverage ($p = 0.1610$ on NIFTY 50) and eliminating 99% breach clustering (NIFTY 50 Independence $p = 0.9465$, $n_{11} = 1$).
+  - **Tail Severity (Expected Shortfall / CVaR)**: Normal 99% CVaR (`-2.53%` on NIFTY 50) understates average realized 99% breach severity (`-3.16%`), whereas Student-$t$ 99% CVaR (`-3.49%`) aligns closely with actual tail losses (`-3.58%`).
 
 ### 2.2 Historical Simulation Performance
 - **Historical Simulation VaR tracks the 95% target closely**:

@@ -23,7 +23,7 @@ import pandas as pd
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 
-from src.risk import backtest_var
+from src.risk import build_var_backtest_table
 
 
 def generate_market_daily_export(
@@ -160,7 +160,7 @@ def generate_vol_comparison_export(
 def generate_var_backtest_export(
     risk_metrics_df: pd.DataFrame,
 ) -> pd.DataFrame:
-    """Compute and format VaR backtest results into a tidy summary table.
+    """Compute and format VaR and CVaR backtest results across all models into a tidy table.
 
     Parameters
     ----------
@@ -172,38 +172,7 @@ def generate_var_backtest_export(
     pd.DataFrame
         Tidy backtest summary dataframe.
     """
-    df = risk_metrics_df
-    rows = []
-
-    configs = [
-        ("NIFTY 50", "nifty50_log_return", "nifty50"),
-        ("Bank NIFTY", "bank_nifty_log_return", "bank_nifty"),
-    ]
-
-    for asset, ret_col, prefix in configs:
-        ret = df[ret_col]
-        for conf, suff in [(0.95, "95"), (0.99, "99")]:
-            for model, col_name in [
-                ("Historical Simulation", f"{prefix}_var_hist_{suff}"),
-                ("Parametric Normal", f"{prefix}_var_norm_{suff}"),
-            ]:
-                b = backtest_var(ret, df[col_name], conf)
-                rows.append(
-                    {
-                        "asset": asset,
-                        "model": model,
-                        "confidence_level": conf,
-                        "total_eval_days": b["n_eval"],
-                        "expected_exceptions": round(b["expected_exceptions"], 1),
-                        "actual_exceptions": b["exceptions"],
-                        "exception_ratio": round(b["ratio"], 3),
-                        "kupiec_lr_stat": round(b["kupiec_lr"], 3),
-                        "p_value": round(b["p_value"], 4),
-                        "outcome": "Pass" if b["p_value"] >= 0.05 else "Reject",
-                    }
-                )
-
-    return pd.DataFrame(rows)
+    return build_var_backtest_table(risk_metrics_df)
 
 
 def generate_budget_summary_export(
