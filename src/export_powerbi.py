@@ -91,41 +91,62 @@ def generate_risk_metrics_export(
     df["date"] = pd.to_datetime(df["Date"]).dt.strftime("%Y-%m-%d")
 
     # Add binary exception indicator columns (1 if return < VaR cutoff, else 0)
+    var_suffixes = [
+        "hist_95",
+        "hist_99",
+        "norm_95",
+        "norm_99",
+        "ewma_95",
+        "ewma_99",
+        "t_95",
+        "t_99",
+    ]
     for prefix in ["nifty50", "bank_nifty"]:
         ret = df[f"{prefix}_log_return"]
-        for suff in ["hist_95", "hist_99", "norm_95", "norm_99"]:
-            var_thresh = df[f"{prefix}_var_{suff}"]
-            df[f"{prefix}_exc_{suff}"] = (
-                (ret < var_thresh).astype(int).where(var_thresh.notna(), None)
-            )
+        for suff in var_suffixes:
+            var_col = f"{prefix}_var_{suff}"
+            if var_col in df.columns:
+                var_thresh = df[var_col]
+                df[f"{prefix}_exc_{suff}"] = (
+                    (ret < var_thresh).astype(int).where(var_thresh.notna(), None)
+                )
 
-    cols = [
-        "date",
-        "nifty50_vol_20d",
-        "nifty50_vol_60d",
-        "nifty50_peak",
-        "nifty50_drawdown",
-        "nifty50_var_hist_95",
-        "nifty50_var_hist_99",
-        "nifty50_var_norm_95",
-        "nifty50_var_norm_99",
-        "nifty50_exc_hist_95",
-        "nifty50_exc_hist_99",
-        "nifty50_exc_norm_95",
-        "nifty50_exc_norm_99",
-        "bank_nifty_vol_20d",
-        "bank_nifty_vol_60d",
-        "bank_nifty_peak",
-        "bank_nifty_drawdown",
-        "bank_nifty_var_hist_95",
-        "bank_nifty_var_hist_99",
-        "bank_nifty_var_norm_95",
-        "bank_nifty_var_norm_99",
-        "bank_nifty_exc_hist_95",
-        "bank_nifty_exc_hist_99",
-        "bank_nifty_exc_norm_95",
-        "bank_nifty_exc_norm_99",
-    ]
+    cols = ["date"]
+    for prefix in ["nifty50", "bank_nifty"]:
+        asset_cols = [
+            f"{prefix}_vol_20d",
+            f"{prefix}_vol_60d",
+            f"{prefix}_ewma_vol",
+            f"{prefix}_peak",
+            f"{prefix}_drawdown",
+            f"{prefix}_var_hist_95",
+            f"{prefix}_var_hist_99",
+            f"{prefix}_var_norm_95",
+            f"{prefix}_var_norm_99",
+            f"{prefix}_var_ewma_95",
+            f"{prefix}_var_ewma_99",
+            f"{prefix}_var_t_95",
+            f"{prefix}_var_t_99",
+            f"{prefix}_cvar_hist_95",
+            f"{prefix}_cvar_hist_99",
+            f"{prefix}_cvar_norm_95",
+            f"{prefix}_cvar_norm_99",
+            f"{prefix}_cvar_ewma_95",
+            f"{prefix}_cvar_ewma_99",
+            f"{prefix}_cvar_t_95",
+            f"{prefix}_cvar_t_99",
+            f"{prefix}_student_t_df",
+            f"{prefix}_exc_hist_95",
+            f"{prefix}_exc_hist_99",
+            f"{prefix}_exc_norm_95",
+            f"{prefix}_exc_norm_99",
+            f"{prefix}_exc_ewma_95",
+            f"{prefix}_exc_ewma_99",
+            f"{prefix}_exc_t_95",
+            f"{prefix}_exc_t_99",
+        ]
+        cols.extend([c for c in asset_cols if c in df.columns])
+
     return df[cols].copy()
 
 
@@ -206,7 +227,7 @@ def generate_budget_summary_export(
     else:
         df["finance_minister"] = ""
 
-    cols = [
+    base_cols = [
         "event_date",
         "effective_date",
         "market_closed_on_presentation",
@@ -215,13 +236,16 @@ def generate_budget_summary_export(
         "nifty_day0_ar_pct",
         "nifty_car_minus1_plus1_pct",
         "nifty_car_0_plus5_pct",
+        "nifty_car_minus5_plus5_pct",
         "bank_nifty_day0_ar_pct",
         "bank_nifty_car_minus1_plus1_pct",
         "bank_nifty_car_0_plus5_pct",
+        "bank_nifty_car_minus5_plus5_pct",
         "vix_day0_change",
         "usdinr_day0_change",
         "notes",
     ]
+    cols = [c for c in base_cols if c in df.columns]
     return df[cols].copy()
 
 

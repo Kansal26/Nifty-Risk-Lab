@@ -138,6 +138,32 @@ def test_var_backtest_and_correlations_structure(tmp_path):
     assert "p_value_ind" in df_backtest.columns
     assert "lr_cc_stat" in df_backtest.columns
     assert "p_value_cc" in df_backtest.columns
+    assert "clustered_breaches_n11" in df_backtest.columns
+    assert "mean_cvar_pct" in df_backtest.columns
+    assert "cc_outcome" in df_backtest.columns
+
+    # Risk metrics table: verify CVaR, EWMA, Student-t VaR, and breach flags
+    df_risk = pd.read_csv(os.path.join(out_dir, "risk_metrics.csv"))
+    required_risk_cols = [
+        "nifty50_ewma_vol",
+        "nifty50_var_ewma_95",
+        "nifty50_var_ewma_99",
+        "nifty50_var_t_95",
+        "nifty50_var_t_99",
+        "nifty50_cvar_hist_95",
+        "nifty50_cvar_hist_99",
+        "nifty50_cvar_norm_95",
+        "nifty50_cvar_norm_99",
+        "nifty50_cvar_ewma_99",
+        "nifty50_cvar_t_99",
+        "nifty50_exc_ewma_99",
+        "nifty50_exc_t_99",
+        "bank_nifty_var_ewma_99",
+        "bank_nifty_var_t_99",
+        "bank_nifty_cvar_t_99",
+    ]
+    for col in required_risk_cols:
+        assert col in df_risk.columns, f"Missing risk_metrics export column: {col}"
 
     # Correlations table: 60d rolling correlations
     df_corr = pd.read_csv(os.path.join(out_dir, "correlations.csv"))
@@ -222,6 +248,19 @@ def test_excel_workbook_structure(tmp_path):
 
         # Row 2 exists
         assert ws.max_row >= 2, f"Sheet {sheet_name} has no data rows"
+
+    # Verify new columns are also present inside the Excel workbook tables
+    ws_risk = wb["risk_metrics"]
+    risk_headers = [c.value for c in ws_risk[1]]
+    assert "nifty50_cvar_norm_99" in risk_headers
+    assert "nifty50_var_ewma_99" in risk_headers
+    assert "nifty50_var_t_99" in risk_headers
+
+    ws_bt = wb["var_backtest"]
+    bt_headers = [c.value for c in ws_bt[1]]
+    assert "lr_ind_stat" in bt_headers
+    assert "lr_cc_stat" in bt_headers
+    assert "mean_cvar_pct" in bt_headers
 
     # Verify real date cells in market_daily
     ws_market = wb["market_daily"]
