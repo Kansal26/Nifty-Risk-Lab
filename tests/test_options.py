@@ -234,3 +234,106 @@ def test_all_greeks_and_surface():
     assert np.all(surface["price"] > 0)
     assert np.all(surface["vega"] > 0)
     assert np.all(surface["gamma"] > 0)
+
+
+def test_dividend_adjusted_put_call_parity():
+    """Verify dividend-adjusted Put-Call Parity:
+    C - P = S * exp(-q * T) - K * exp(-r * T)
+    across a parameter grid including q = 0.0125 (approx NIFTY 50 dividend yield).
+    """
+    spots = [100.0, 25000.0]
+    rates = [0.05, 0.065]
+    div_yields = [0.0, 0.0125, 0.025]
+    sigmas = [0.15, 0.25]
+    maturities = [30.0 / 365.0, 0.25, 1.0]
+
+    for s in spots:
+        for k in [s * 0.9, s, s * 1.1]:
+            for r in rates:
+                for q in div_yields:
+                    for sig in sigmas:
+                        for t in maturities:
+                            call_p = black_scholes_price(s, k, r, sig, t, "call", q=q)
+                            put_p = black_scholes_price(s, k, r, sig, t, "put", q=q)
+                            lhs = call_p - put_p
+                            rhs = s * math.exp(-q * t) - k * math.exp(-r * t)
+                            assert math.isclose(lhs, rhs, abs_tol=1e-9)
+
+
+def test_dividend_adjusted_greeks_finite_differences_and_iv():
+    """Verify analytical Greeks vs central finite differences and IV recovery
+    with q = 0.0125 (approximate NIFTY 50 continuous dividend yield).
+    """
+    s = 25000.0
+    k = 25200.0
+    r = 0.065
+    q = 0.0125
+    sig = 0.16
+    t = 0.25
+
+    # Delta difference: Delta_call - Delta_put = exp(-q * T)
+    c_delta = delta(s, k, r, sig, t, "call", q=q)
+    p_delta = delta(s, k, r, sig, t, "put", q=q)
+    assert math.isclose(c_delta - p_delta, math.exp(-q * t), abs_tol=1e-12)
+
+    # 1. Delta central difference (step proportional to spot)
+    h_s = 1e-2
+    fd_c_delta = (
+        black_scholes_price(s + h_s, k, r, sig, t, "call", q=q)
+        - black_scholes_price(s - h_s, k, r, sig, t, "call", q=q)
+    ) / (2.0 * h_s)
+    fd_p_delta = (
+        black_scholes_price(s + h_s, k, r, sig, t, "put", q=q)
+        - black_scholes_price(s - h_s, k, r, sig, t, "put", q=q)
+    ) / (2.0 * h_s)
+    assert math.isclose(c_delta, fd_c_delta, rel_tol=1e-6)
+    assert math.isclose(p_delta, fd_p_delta, rel_tol=1e-6)
+
+    # 2. Gamma central difference
+    h_g = 1.0
+    c_up = black_scholes_price(s + h_g, k, r, sig, t, "call", q=q)
+    c_mid = black_scholes_price(s, k, r, sig, t, "call", q=q)
+    c_dn = black_scholes_price(s - h_g, k, r, sig, t, "call", q=q)
+    fd_gamma = (c_up - 2.0 * c_mid + c_dn) / (h_g * h_g)
+    assert math.isclose(gamma(s, k, r, sig, t, q=q), fd_gamma, rel_tol=1e-5)
+
+    # 3. Vega central difference
+    h_v = 1e-5
+    fd_vega = (
+        black_scholes_price(s, k, r, sig + h_v, t, "call", q=q)
+        - black_scholes_price(s, k, r, sig - h_v, t, "call", q=q)
+    ) / (2.0 * h_v)
+    assert math.isclose(vega(s, k, r, sig, t, q=q), fd_vega, rel_tol=1e-5)
+
+    # 4. Theta central difference (-dV/dT)
+    h_t = 1e-5
+    fd_c_theta = -(
+        black_scholes_price(s, k, r, sig, t + h_t, "call", q=q)
+        - black_scholes_price(s, k, r, sig, t - h_t, "call", q=q)
+    ) / (2.0 * h_t)
+    fd_p_theta = -(
+        black_scholes_price(s, k, r, sig, t + h_t, "put", q=q)
+        - black_scholes_price(s, k, r, sig, t - h_t, "put", q=q)
+    ) / (2.0 * h_t)
+    assert math.isclose(theta(s, k, r, sig, t, "call", q=q), fd_c_theta, rel_tol=1e-4)
+    assert math.isclose(theta(s, k, r, sig, t, "put", q=q), fd_p_theta, rel_tol=1e-4)
+
+    # 5. Rho central difference
+    h_r = 1e-5
+    fd_c_rho = (
+        black_scholes_price(s, k, r + h_r, sig, t, "call", q=q)
+        - black_scholes_price(s, k, r - h_r, sig, t, "call", q=q)
+    ) / (2.0 * h_r)
+    fd_p_rho = (
+        black_scholes_price(s, k, r + h_r, sig, t, "put", q=q)
+        - black_scholes_price(s, k, r - h_r, sig, t, "put", q=q)
+    ) / (2.0 * h_r)
+    assert math.isclose(rho(s, k, r, sig, t, "call", q=q), fd_c_rho, rel_tol=1e-4)
+    assert math.isclose(rho(s, k, r, sig, t, "put", q=q), fd_p_rho, rel_tol=1e-4)
+
+    # 6. Implied volatility recovery with q = 0.0125
+    for opt in ("call", "put"):
+        mkt_price = black_scholes_price(s, k, r, sig, t, opt, q=q)
+        rec_iv = implied_volatility(mkt_price, s, k, r, t, opt, q=q)
+        assert math.isclose(rec_iv, sig, abs_tol=1e-6)
+
