@@ -130,40 +130,42 @@ $$\text{VRP}_t = \text{VIX}_t - \sigma_{\text{forward\_21d\_retrospective}, t}$$
 
 ## 9. European Option Pricing, Greeks, & Limits for Index Options
 
-### 9.1 Black-Scholes-Merton Formulation
-Under the assumptions of Geometric Brownian Motion, frictionless markets, and constant parameters, European call ($C$) and put ($P$) prices are:
-$$C = S \cdot N(d_1) - K \cdot e^{-rT} \cdot N(d_2)$$
-$$P = K \cdot e^{-rT} \cdot N(-d_2) - S \cdot N(-d_1)$$
+### 9.1 Black-Scholes-Merton Formulation (with Continuous Dividend Yield $q$)
+Under the assumptions of Geometric Brownian Motion, frictionless markets, constant risk-free rate $r$, and continuous dividend yield $q$ (default $q = 0$), European call ($C$) and put ($P$) prices are:
+$$C = S \cdot e^{-qT} \cdot N(d_1) - K \cdot e^{-rT} \cdot N(d_2)$$
+$$P = K \cdot e^{-rT} \cdot N(-d_2) - S \cdot e^{-qT} \cdot N(-d_1)$$
 where:
-$$d_1 = \frac{\ln(S / K) + \left(r + \frac{1}{2}\sigma^2\right)T}{\sigma \sqrt{T}}, \quad d_2 = d_1 - \sigma \sqrt{T}$$
+$$d_1 = \frac{\ln(S / K) + \left(r - q + \frac{1}{2}\sigma^2\right)T}{\sigma \sqrt{T}}, \quad d_2 = d_1 - \sigma \sqrt{T}$$
 $N(x)$ is the cumulative standard normal distribution function:
 $$N(x) = \frac{1}{\sqrt{2\pi}} \int_{-\infty}^{x} e^{-\frac{u^2}{2}} \, du = \frac{1}{2} \left[ 1 + \text{erf}\left( \frac{x}{\sqrt{2}} \right) \right]$$
 
 ### 9.2 The Analytical Greeks
 The sensitivities of the option price with respect to market parameters are:
 - **Delta ($\Delta$)**: Rate of change wrt underlying spot price $S$:
-  $$\Delta_{\text{call}} = N(d_1) \in [0, 1], \quad \Delta_{\text{put}} = N(d_1) - 1 = -N(-d_1) \in [-1, 0]$$
+  $$\Delta_{\text{call}} = e^{-qT} N(d_1) \in [0, e^{-qT}], \quad \Delta_{\text{put}} = e^{-qT} (N(d_1) - 1) = -e^{-qT} N(-d_1) \in [-e^{-qT}, 0]$$
 - **Gamma ($\Gamma$)**: Curvature / rate of change of Delta wrt $S$:
-  $$\Gamma = \frac{n(d_1)}{S \sigma \sqrt{T}} \ge 0 \quad (\text{identical for Call and Put})$$
+  $$\Gamma = \frac{e^{-qT} n(d_1)}{S \sigma \sqrt{T}} \ge 0 \quad (\text{identical for Call and Put})$$
 - **Vega ($\mathcal{V}$)**: Sensitivity wrt volatility $\sigma$:
-  $$\mathcal{V} = S \sqrt{T} n(d_1) \ge 0 \quad (\text{identical for Call and Put})$$
+  $$\mathcal{V} = S e^{-qT} \sqrt{T} n(d_1) \ge 0 \quad (\text{identical for Call and Put})$$
 - **Theta ($\Theta$)**: Time decay rate (annualized $-\frac{\partial V}{\partial T}$):
-  $$\Theta_{\text{call}} = -\frac{S n(d_1) \sigma}{2\sqrt{T}} - r K e^{-rT} N(d_2)$$
-  $$\Theta_{\text{put}} = -\frac{S n(d_1) \sigma}{2\sqrt{T}} + r K e^{-rT} N(-d_2)$$
+  $$\Theta_{\text{call}} = -\frac{S e^{-qT} n(d_1) \sigma}{2\sqrt{T}} - r K e^{-rT} N(d_2) + q S e^{-qT} N(d_1)$$
+  $$\Theta_{\text{put}} = -\frac{S e^{-qT} n(d_1) \sigma}{2\sqrt{T}} + r K e^{-rT} N(-d_2) - q S e^{-qT} N(-d_1)$$
 - **Rho ($\rho$)**: Sensitivity wrt risk-free interest rate $r$:
   $$\rho_{\text{call}} = K T e^{-rT} N(d_2), \quad \rho_{\text{put}} = -K T e^{-rT} N(-d_2)$$
 
 ### 9.3 Put-Call Parity
 By absence of static arbitrage:
-$$C - P = S - K \cdot e^{-rT}$$
-holds exactly for all European options on non-dividend-paying assets regardless of volatility dynamics.
+$$C - P = S \cdot e^{-qT} - K \cdot e^{-rT}$$
+holds for all European options on an asset paying continuous dividend yield $q$ (reducing to $C - P = S - K e^{-rT}$ when $q = 0$).
 
-### 9.4 Implied Volatility Inversion
+### 9.4 Implied Volatility Inversion & Validation Scope
 Given an observed market price $V_{\text{mkt}}$, implied volatility $\sigma_{\text{imp}}$ is the unique root solving:
-$$f(\sigma) = \text{BS}(S, K, r, \sigma, T) - V_{\text{mkt}} = 0$$
+$$f(\sigma) = \text{BSM}(S, K, r, \sigma, T, q) - V_{\text{mkt}} = 0$$
 Solved via Newton-Raphson iteration:
-$$\sigma_{n+1} = \sigma_n - \frac{\text{BS}(S, K, r, \sigma_n, T) - V_{\text{mkt}}}{\mathcal{V}(S, K, r, \sigma_n, T)}$$
+$$\sigma_{n+1} = \sigma_n - \frac{\text{BSM}(S, K, r, \sigma_n, T, q) - V_{\text{mkt}}}{\mathcal{V}(S, K, r, \sigma_n, T, q)}$$
 with robust bisection fallback when Vega is small or iterations drift outside $[10^{-4}, 5.0]$.
+
+**Validation Scope Note**: All option prices, Greeks, and implied volatility inversions in `src/options.py` are validated analytically against textbook benchmarks (Hull), dividend-adjusted put-call parity ($q = 1.25\%$), and numerical central finite differences rather than live or historical NSE option-chain quotes.
 
 ### 9.5 Methodological Limitations of Black-Scholes for Index Options (NIFTY 50)
 While Black-Scholes provides a baseline analytical framework, index options in practice (such as NIFTY 50 European weekly and monthly contracts traded on the NSE) systematically violate core model assumptions:
