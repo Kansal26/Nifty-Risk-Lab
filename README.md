@@ -6,6 +6,32 @@ Built for rigorous equity risk measurement, volatility dynamics, and market regi
 
 ---
 
+## Power BI Dashboard
+
+A four-page report built in the Power BI service on the tidy datasets in `exports/`. Data as of 18 November 2026.
+
+### 1. Market Overview
+Latest closes and India VIX, with NIFTY 50 and Bank NIFTY rebased to 100.
+
+![Market Overview](docs/screenshots/01_market_overview.png)
+
+### 2. Risk and Volatility
+India VIX against realized volatility, drawdown, 99% VaR breaches and backtest results. NIFTY 50 Normal 99% VaR had 50 exceptions against 26.7 expected.
+
+![Risk and Volatility](docs/screenshots/02_risk_volatility.png)
+
+### 3. Cross-Market Linkages
+60-day rolling correlations of NIFTY 50 with the S&P 500, Brent crude, USD/INR and the US 10-year yield.
+
+![Cross-Market Linkages](docs/screenshots/03_cross_market.png)
+
+### 4. Budget Event Study
+Returns and India VIX around nine Union Budgets. The sample is small, so read the results with caution.
+
+![Budget Event Study](docs/screenshots/04_budget_event_study.png)
+
+---
+
 ## Project Structure
 
 ```text
@@ -43,6 +69,7 @@ nifty-risk-lab/
 │   ├── date_table.csv         # Calendar date dimension table with budget flags
 │   └── kpi_summary.csv        # Executive KPI metric deck for dashboard cards
 ├── docs/
+│   ├── screenshots/           # Power BI dashboard page images
 │   ├── figures/               # High-resolution risk distribution & VaR charts
 │   │   ├── returns_distribution.png
 │   │   ├── rolling_volatility.png
@@ -113,4 +140,3 @@ For risk analytics, VaR backtests & VRP findings, see [RISK_FINDINGS.md](docs/RI
 For Union Budget event study findings & limitations, see [EVENT_FINDINGS.md](docs/EVENT_FINDINGS.md).  
 For Power BI web data modeling & DAX measures, see [POWERBI_GUIDE.md](docs/POWERBI_GUIDE.md).  
 For option pricing and Greeks surfaces, see [option_greeks_surface.ipynb](notebooks/option_greeks_surface.ipynb).
-
